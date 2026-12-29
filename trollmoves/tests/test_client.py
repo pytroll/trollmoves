@@ -1039,6 +1039,46 @@ def test_request_push_single_call(send_ack, send_request, clean_ongoing_transfer
 
 @patch("trollmoves.client.ongoing_transfers", new_callable=dict)
 @patch("trollmoves.client.file_cache", new_callable=deque)
+@patch("trollmoves.client.send_request")
+@patch("trollmoves.client.send_ack")
+def test_request_push_retries_after_permission_error(send_ack, send_request, file_cache, ongoing_transfers,
+                                                    caplog, tmp_path):
+    """A failed directory creation must not acknowledge files or block later requests for the same file."""
+    from trollmoves.client import add_to_ongoing_transfers, request_push
+
+    publisher = MagicMock()
+    destination = "ftp://localhost/incoming"
+    kwargs = {"transfer_req_timeout": 1.0, "req_timeout": 1.0}
+
+    def deny_creation(*args):
+        create_local_dir.assert_called_once()
+        # A second source can announce the same file while the request is in progress.
+        add_to_ongoing_transfers(MSG_FILE2)
+        raise PermissionError(13, "Permission denied", "/incoming")
+
+    with patch("trollmoves.client.create_local_dir", side_effect=deny_creation) as create_local_dir:
+        request_push(MSG_FILE2, destination, "someuser:somepass", publisher=publisher, **kwargs)
+
+    assert "Permission denied" in caplog.text
+    assert "/incoming" in caplog.text
+    assert "somepass" not in caplog.text
+    assert UID_FILE2 not in ongoing_transfers
+    assert not file_cache
+    publisher.send.assert_not_called()
+    send_request.assert_not_called()
+    send_ack.assert_not_called()
+
+    send_request.return_value = [copy.deepcopy(MSG_FILE2), "localhost"]
+    with patch("trollmoves.client.create_local_dir", return_value=str(tmp_path)):
+        request_push(MSG_FILE2, destination, publisher=publisher, **kwargs)
+
+    send_request.assert_called_once()
+    assert MSG_FILE2.data["uid"] in file_cache
+    assert UID_FILE2 not in ongoing_transfers
+
+
+@patch("trollmoves.client.ongoing_transfers", new_callable=dict)
+@patch("trollmoves.client.file_cache", new_callable=deque)
 @patch("trollmoves.client.clean_ongoing_transfer")
 @patch("trollmoves.client.send_request")
 @patch("trollmoves.client.send_ack")
