@@ -648,7 +648,13 @@ def _request_files(hashed_uid, destination, login, publisher, **kwargs):
         req, no_credentials_req = create_push_req_message(msg, _destination, login)
         LOGGER.info("Requesting: %s", str(no_credentials_req))
         if kwargs.get("create_target_directory", True):
-            local_dir = create_local_dir(_destination, kwargs.get("ftp_root", "/"))
+            try:
+                local_dir = create_local_dir(_destination, kwargs.get("ftp_root", "/"))
+            except PermissionError as err:
+                LOGGER.error("Cannot create local directory for %s: %s", no_credentials_req.data["destination"], err)
+                # Release the UID without acknowledging any source so a later announcement can retry.
+                clean_ongoing_transfer(hashed_uid)
+                return
         else:
             local_dir = None
 
